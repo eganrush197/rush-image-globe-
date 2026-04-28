@@ -1,0 +1,39 @@
+# OS / system files
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Environment / secrets
+.env
+.env.local
+.env.*.local
+
+# Node (in case tooling is added later)
+node_modules/
+dist/
+build/
+.cache/
+
+# Misc
+*.bak
+*.tmp
+
+# Project assets (large binaries, not version-controlled)
+images/

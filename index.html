@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Interactive Photo Globe</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #000;
+            font-family: Arial, sans-serif;
+        }
+        canvas {
+            display: block;
+        }
+        .loading {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: white;
+            font-size: 18px;
+        }
+    </style>
+</head>
+<body>
+    <div class="loading">Loading 3D Photo Globe...</div>
+    
+    <!-- Import Three.js and OrbitControls -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    
+    <script>
+        // Initialize scene, camera, renderer
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+
+        // Remove loading message once renderer is added
+        document.querySelector('.loading').style.display = 'none';
+
+        // Create orbit controls for interaction
+        const controls = new THREE.OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.05;
+        controls.minDistance = 3;
+        controls.maxDistance = 10;
+
+        // Set camera position
+        camera.position.z = 5;
+
+        // Create a globe (sphere) in the center
+        const globeGeometry = new THREE.SphereGeometry(1, 32, 32);
+        const globeMaterial = new THREE.MeshBasicMaterial({ 
+            color: 0x1a3263,
+            wireframe: true,
+            transparent: true,
+            opacity: 0.5
+        });
+        const globe = new THREE.Mesh(globeGeometry, globeMaterial);
+        scene.add(globe);
+
+        // Add ambient light to the scene
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
+        scene.add(ambientLight);
+
+        // Add directional light
+        const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+        directionalLight.position.set(1, 1, 1);
+        scene.add(directionalLight);
+
+        // Create photo planes around the globe
+        const photoCount = 100; // More photos for denser distribution
+        const photoRadius = 2.2; // Distance from center
+        const photoSize = 0.65; // Size of photo squares
+        const photos = []; // Store photo references for interaction
+
+        // Image URLs array - replace these with your actual image URLs
+        const imageUrls = [];
+        
+        // Initialize with placeholder colored squares
+        for (let i = 0; i < photoCount; i++) {
+            imageUrls.push(null); // Use null to indicate we'll create colored squares
+        }
+
+        // Function to load a texture from URL
+        function loadTexture(url, index) {
+            // If URL is null, create a colored square
+            if (!url) {
+                const canvas = document.createElement('canvas');
+                canvas.width = 256;
+                canvas.height = 256;
+                const ctx = canvas.getContext('2d');
+                
+                // Fill with color
+                const hue = Math.floor(Math.random() * 360);
+                ctx.fillStyle = `hsl(${hue}, 80%, 60%)`;
+                ctx.fillRect(0, 0, 256, 256);
+                
+                // Add white border
+                ctx.strokeStyle = '#ffffff';
+                ctx.lineWidth = 8;
+                ctx.strokeRect(4, 4, 248, 248);
+                
+                const fallbackTexture = new THREE.CanvasTexture(canvas);
+                return Promise.resolve({ texture: fallbackTexture, index: index, hue: hue });
+            }
+            
+            const textureLoader = new THREE.TextureLoader();
+            
+            return new Promise((resolve) => {
+                textureLoader.load(
+                    url,
+                    (texture) => {
+                        // Create canvas to add border
+                        const canvas = document.createElement('canvas');
+                        canvas.width = 256;
+                        canvas.height = 256;
+                        const ctx = canvas.getContext('2d');
+                        
+                        // Draw the loaded image
+                        ctx.drawImage(texture.image, 0, 0, 256, 256);
+                        
+                        // Add white border
+                        ctx.strokeStyle = '#ffffff';
+                        ctx.lineWidth = 8;
+                        ctx.strokeRect(4, 4, 248, 248);
+                        
+                        // Create new texture from canvas
+                        const borderedTexture = new THREE.CanvasTexture(canvas);
+                        resolve({ texture: borderedTexture, index: index });
+                    },
+                    undefined,
+                    () => {
+                        // Error loading image, create fallback colored square
+                        const canvas = document.createElement('canvas');
+                        canvas.width = 256;
+                        canvas.height = 256;
+                        const ctx = canvas.getContext('2d');
+                        
+                        // Fill with color
+                        const hue = Math.floor(Math.random() * 360);
+                        ctx.fillStyle = `hsl(${hue}, 80%, 60%)`;
+                        ctx.fillRect(0, 0, 256, 256);
+                        
+                        // Add white border
+                        ctx.strokeStyle = '#ffffff';
+                        ctx.lineWidth = 8;
+                        ctx.strokeRect(4, 4, 248, 248);
+                        
+                        const fallbackTexture = new THREE.CanvasTexture(canvas);
+                        resolve({ texture: fallbackTexture, index: index, hue: hue });
+                    }
+                );
+            });
+        }
+
+        // Create photo positions first
+        const photoPositions = [];
+        for (let i = 0; i < photoCount; i++) {
+            // Calculate even distribution on sphere using Fibonacci sphere algorithm
+            const y = 1 - (i / (photoCount - 1)) * 2; // y goes from 1 to -1
+            const radius = Math.sqrt(1 - y * y); // radius at y
+            const theta = ((Math.PI * (3 - Math.sqrt(5))) * i) % (2 * Math.PI); // golden angle increment
+            
+            // Convert to Cartesian coordinates
+            const x = photoRadius * radius * Math.cos(theta);
+            const z = photoRadius * radius * Math.sin(theta);
+            const sphereY = photoRadius * y;
+            
+            photoPositions.push({ 
+                x: x, 
+                y: sphereY, 
+                z: z,
+                theta: theta
+            });
+        }
+
+        // Load all textures asynchronously
+        const texturePromises = imageUrls.map((url, index) => loadTexture(url, index));
+        
+        // When textures are loaded, create the photos
+        Promise.all(texturePromises).then(results => {
+            results.forEach((result, index) => {
+                const { texture, hue } = result;
+                const position = photoPositions[index];
+                
+                // Create plane geometry for photo
+                const planeGeometry = new THREE.PlaneGeometry(photoSize, photoSize);
+                
+                // Create material with the texture
+                const material = new THREE.MeshBasicMaterial({ 
+                    map: texture,
+                    side: THREE.DoubleSide
+                });
+                
+                // Create mesh with plane geometry and material
+                const photo = new THREE.Mesh(planeGeometry, material);
+                
+                // Position the photo
+                photo.position.set(position.x, position.y, position.z);
+                
+                // Make photo face outward from center
+                photo.lookAt(0, 0, 0);
+                photo.rotateY(Math.PI); // Rotate to face outward
+                
+                // Store original scale for animation
+                photo.userData = {
+                    originalScale: photo.scale.clone(),
+                    originalPosition: photo.position.clone(),
+                    hue: hue || Math.floor(Math.random() * 360),
+                    imageIndex: index
+                };
+                
+                // Add photo to scene and array
+                scene.add(photo);
+                photos.push(photo);
+            });
+        });
+        
+        // Function to update a specific photo with a new image URL
+        function updatePhotoImage(index, newImageUrl) {
+            if (index >= 0 && index < photos.length) {
+                loadTexture(newImageUrl, index).then(result => {
+                    const photo = photos[index];
+                    photo.material.map = result.texture;
+                    photo.material.needsUpdate = true;
+                });
+            }
+        }
+        
+        // Expose function to global scope to allow updating images
+        window.updatePhotoImage = updatePhotoImage;
+
+        // Setup raycaster for hover detection
+        const raycaster = new THREE.Raycaster();
+        const mouse = new THREE.Vector2();
+        let hoveredPhoto = null;
+
+        // Handle mouse move for hover effects
+        function onMouseMove(event) {
+            // Calculate mouse position in normalized device coordinates
+            mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+        }
+        window.addEventListener('mousemove', onMouseMove, false);
+
+        // Handle window resize
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // Animation loop
+        function animate() {
+            requestAnimationFrame(animate);
+            
+            // Rotate globe slowly
+            globe.rotation.y += 0.001;
+            
+            // Update controls
+            controls.update();
+            
+            // Check for hover interactions
+            raycaster.setFromCamera(mouse, camera);
+            const intersects = raycaster.intersectObjects(photos);
+            
+            // Reset previously hovered photo
+            if (hoveredPhoto && (!intersects.length || intersects[0].object !== hoveredPhoto)) {
+                gsapReset(hoveredPhoto);
+                hoveredPhoto = null;
+            }
+            
+            // Handle new hover
+            if (intersects.length && intersects[0].object !== hoveredPhoto) {
+                hoveredPhoto = intersects[0].object;
+                gsapAnimate(hoveredPhoto, mouse);
+            }
+            
+            // Continue animation for hovered photo
+            if (hoveredPhoto) {
+                updateHoveredPhotoAnimation(hoveredPhoto, mouse);
+            }
+            
+            // Render scene
+            renderer.render(scene, camera);
+        }
+
+        // GSAP-like animation functions
+        function gsapAnimate(photo, mouse) {
+            // Scale up photo
+            photo.scale.set(
+                photo.userData.originalScale.x * 1.5,
+                photo.userData.originalScale.y * 1.5,
+                photo.userData.originalScale.z * 1.5
+            );
+            
+            // Store original texture if not already stored
+            if (photo.material.userData === undefined) {
+                photo.material.userData = { 
+                    original: photo.material.map.clone()
+                };
+                
+                // Create canvas to draw enhanced version of current image
+                const canvas = document.createElement('canvas');
+                canvas.width = 256;
+                canvas.height = 256;
+                const context = canvas.getContext('2d');
+                
+                // Draw the current image
+                if (photo.material.map && photo.material.map.image) {
+                    context.drawImage(photo.material.map.image, 0, 0, 256, 256);
+                    
+                    // Apply brightness filter
+                    context.globalCompositeOperation = 'overlay';
+                    context.fillStyle = 'rgba(255, 255, 255, 0.3)';
+                    context.fillRect(0, 0, 256, 256);
+                    context.globalCompositeOperation = 'source-over';
+                    
+                    // Add glowing border
+                    context.strokeStyle = '#ffffff';
+                    context.lineWidth = 10;
+                    context.strokeRect(5, 5, 246, 246);
+                    
+                    // Create new texture from modified canvas
+                    const enhancedTexture = new THREE.CanvasTexture(canvas);
+                    photo.material.map = enhancedTexture;
+                    photo.material.needsUpdate = true;
+                }
+            }
+        }
+
+        function gsapReset(photo) {
+            // Reset scale
+            photo.scale.copy(photo.userData.originalScale);
+            
+            // Reset position
+            photo.position.copy(photo.userData.originalPosition);
+            
+            // Reset material if modified
+            if (photo.material.userData && photo.material.userData.original) {
+                photo.material.map = photo.material.userData.original.map;
+                photo.material.needsUpdate = true;
+                photo.material.userData = undefined;
+            }
+        }
+
+        function updateHoveredPhotoAnimation(photo, mouse) {
+            // Calculate offset based on mouse position (subtle movement)
+            const offsetX = mouse.x * 0.05;
+            const offsetY = mouse.y * 0.05;
+            
+            // Get direction from center to photo
+            const dir = new THREE.Vector3().copy(photo.userData.originalPosition).normalize();
+            
+            // Apply subtle movement in the direction of the mouse
+            photo.position.copy(photo.userData.originalPosition).add(
+                new THREE.Vector3(offsetX, offsetY, 0).multiplyScalar(0.1)
+            );
+            
+            // Ensure the photo still faces outward
+            photo.lookAt(0, 0, 0);
+            photo.rotateY(Math.PI);
+        }
+
+        // Start the animation loop
+        animate();
+    </script>
+    <script>
+        // Wait for page to load fully
+        window.addEventListener('load', function() {
+          // Update specific photos with your images
+          window.updatePhotoImage(0, 'images/Screenshot 2025-01-20 183508.png');
+          window.updatePhotoImage(1, 'images/---_0546.jpg');
+          window.updatePhotoImage(2, 'images/---_0565.jpg');
+          window.updatePhotoImage(3, 'images/---_0575.jpg');
+          window.updatePhotoImage(4, 'images/DSCN1793.JPG');
+          window.updatePhotoImage(5, 'images/DSCN1745.jpg');
+          window.updatePhotoImage(6, 'images/DSCN1697.jpg');
+          window.updatePhotoImage(7, 'images/DSCN1592.jpg');
+          window.updatePhotoImage(8, 'images/---_0554.jpg');
+          window.updatePhotoImage(9, 'images/backstage raver.jpeg');
+          window.updatePhotoImage(10, 'images/IMAG0006.JPG');
+          window.updatePhotoImage(11, 'images/IMAG0010.JPG');
+          window.updatePhotoImage(12, 'images/IMAG0014.JPG');
+          window.updatePhotoImage(13, 'images/IMAG0015.JPG');
+          window.updatePhotoImage(14, 'images/IMAG0017.JPG');
+          window.updatePhotoImage(15, 'images/IMAG0022.JPG');
+          window.updatePhotoImage(16, 'images/IMAG0024.JPG');
+          window.updatePhotoImage(17, 'images/IMAG0028.JPG');
+          window.updatePhotoImage(18, 'images/IMAG0032.JPG');
+          window.updatePhotoImage(19, 'images/IMAG0034.JPG');
+          window.updatePhotoImage(20, 'images/IMAG0037.JPG');
+          window.updatePhotoImage(21, 'images/IMG_0097.jpg');
+          window.updatePhotoImage(22, 'images/photo3.jpg');
+          window.updatePhotoImage(23, 'images/Screenshot 2025-01-20 204143.png');
+          window.updatePhotoImage(24, 'images/star nobg.jpg');
+          window.updatePhotoImage(25, 'images/Screenshot 2025-01-20 205917.png');
+          window.updatePhotoImage(26, 'images/photo3.jpg');
+          window.updatePhotoImage(27, 'images/Screenshot 2025-03-11 122619.png');
+          window.updatePhotoImage(28, 'images/Screenshot 2025-01-20 200826.png');
+          window.updatePhotoImage(29, 'images/.jpg');
+          window.updatePhotoImage(30, 'images/photo3.jpg');
+          window.updatePhotoImage(31, 'images/.jpg');
+          // Add more as needed
+        });
+      </script>
+</body>
+</html>
